@@ -58,6 +58,10 @@
       "platform": "emscripten"
     },
     {
+      "name": "bit7z",
+      "platform": "windows | linux | osx"
+    },
+    {
       "name": "sqlite3",
       "platform": "windows | linux | osx | emscripten"
     },
@@ -70,8 +74,8 @@
       "platform": "windows | linux | osx | emscripten"
     },
     {
-        "name": "libjpeg-turbo",
-        "platform": "windows | linux | osx"
+      "name": "libjpeg-turbo",
+      "platform": "windows | linux | osx"
     },
     {
       "name": "curl",
@@ -81,18 +85,18 @@
       "name": "nlohmann-json",
       "platform": "windows | linux | osx | emscripten"
     },
-	{
-		"name": "openjpeg",
-		"platform": "windows | linux | osx"
-	},
-	{
-		"name": "jbig2dec",
-		"platform": "windows | linux | osx"
-	},
-	{
-		"name": "podofo",
-		"platform": "windows | linux | osx"
-	}
+    {
+      "name": "openjpeg",
+      "platform": "windows | linux | osx"
+    },
+    {
+      "name": "jbig2dec",
+      "platform": "windows | linux | osx"
+    },
+    {
+      "name": "podofo",
+      "platform": "windows | linux | osx"
+    }
   ],
   "vcpkg-configuration": {
     "overlay-ports": [ "./AppCUI/vcpkg-ports/ncurses"]
