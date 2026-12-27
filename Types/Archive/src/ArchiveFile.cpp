@@ -3,6 +3,10 @@
 #include <filesystem>
 #include <exception>
 
+#ifdef MessageBox
+#undef MessageBox
+#endif
+
 namespace GView::Type::Archive
 {
 
@@ -83,6 +87,86 @@ void ArchiveFile::OnOpenItem(
     std::u16string_view path,
     AppCUI::Controls::TreeViewItem item)
 {
+    CHECKRET(reader != nullptr, "");
+    CHECKRET(item.GetParent().GetHandle() != InvalidItemHandle, "");
+    const auto index = item.GetData(static_cast<uint64>(-1));
+    CHECKRET(index < reader->itemsCount(), "");
+
+    try {
+        auto entry = reader->itemAt(static_cast<uint32>(index));
+
+        // Directories cannot be extracted as individual files.
+        if (entry.isDir()) {
+            return;
+        }
+
+        if (entry.isEncrypted()) {
+            Dialogs::MessageBox::ShowError("Error!", "Encrypted files are not supported yet!");
+            return;
+        }
+
+        const auto size = entry.size();
+
+        // Limit memory usage when extracting large files.
+        constexpr uint64 MAX_FILE_SIZE = 256ULL * 1024 * 1024;
+
+        if (size > MAX_FILE_SIZE) {
+            Dialogs::MessageBox::ShowError("Error!", "File is too large to open in memory!");
+            return;
+        }
+
+        if (size == 0) {
+            Dialogs::MessageBox::ShowError("Information", "The selected file is empty!");
+            return;
+        }
+
+        // Allocate memory for the decompressed file.
+        Buffer buffer;
+        buffer.Resize(static_cast<size_t>(size));
+        CHECKRET(buffer.GetLength() == size, "");
+
+        // Extract the file directly into the GView buffer.
+        reader->extractTo(
+            reinterpret_cast<bit7z::byte_t*>(buffer.GetData()),
+            buffer.GetLength(),
+            static_cast<uint32>(index)
+        );
+
+        // Retrieve the file name.
+        const auto entryName = entry.name();
+
+        const std::u8string_view name(
+            reinterpret_cast<const char8_t*>(entryName.data()),
+            entryName.size()
+        );
+
+        // Construct the virtual path.
+        std::u16string virtualPath{obj->GetPath()};
+
+        virtualPath.append(u".drop");
+
+        virtualPath.push_back(static_cast<char16_t>(std::filesystem::path::preferred_separator));
+
+        LocalUnicodeStringBuilder<1024> ub;
+
+        CHECKRET(ub.Set(name), "");
+
+        virtualPath.append(ub.ToStringView());
+
+        // Open the extracted file in GView.
+        GView::App::OpenBuffer(
+            buffer,
+            name,
+            virtualPath,
+            GView::App::OpenMethod::BestMatch,
+            "",
+            AppCUI::Application::GetCurrentWindow(),
+            "extraction and decompression"
+        );
+    }
+    catch (const std::exception& e) {
+        Dialogs::MessageBox::ShowError("Error!", e.what());
+    }
 }
 
 GView::Utils::JsonBuilderInterface*
