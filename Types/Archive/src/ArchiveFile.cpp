@@ -2,6 +2,9 @@
 
 #include <filesystem>
 #include <exception>
+#include <algorithm>
+#include <map>
+#include <utility>
 
 #ifdef MessageBox
 #undef MessageBox
@@ -26,6 +29,7 @@ bool ArchiveFile::Update()
 
         std::string archivePath(reinterpret_cast<const char*>(path.data()), path.size());
         reader = std::make_unique<bit7z::BitArchiveReader>(*library, archivePath, bit7z::BitFormat::SevenZip);
+        BuildTree();
 
         return true;
     }
@@ -39,44 +43,82 @@ bool ArchiveFile::BeginIteration(
     AppCUI::Controls::TreeViewItem parent)
 {
     CHECK(reader != nullptr, false, "");
+    CHECK(!nodes.empty(), false, "");
 
     currentItemIndex = 0;
 
-    return path.empty() && reader->itemsCount() > 0;
+    if (path.empty())
+    {
+        currentParentIndex = 0;
+    }
+    else
+    {
+        const auto index =
+            parent.GetData(static_cast<uint64>(-1));
+
+        CHECK(index < nodes.size(), false, "");
+
+        currentParentIndex =
+            static_cast<uint32>(index);
+    }
+
+    return !nodes[currentParentIndex].children.empty();
 }
 
 bool ArchiveFile::PopulateItem(
     AppCUI::Controls::TreeViewItem item)
 {
     CHECK(reader != nullptr, false, "");
+    CHECK(currentParentIndex < nodes.size(), false, "");
 
-    CHECK(currentItemIndex < reader->itemsCount(), false, "");
+    const auto& children =
+        nodes[currentParentIndex].children;
+
+    CHECK(currentItemIndex < children.size(), false, "");
 
     try {
-        auto entry = reader->itemAt(currentItemIndex);
-        auto path = entry.path();
+        const auto nodeIndex = children[currentItemIndex];
+        const auto& node = nodes[nodeIndex];
 
-        std::u8string_view filename(
-            reinterpret_cast<const char8_t*>(path.data()),
-            path.size()
-        );
+        const std::u8string_view name(reinterpret_cast<const char8_t*>(node.name.data()), node.name.size());
 
-        NumericFormatter formatter;
+        item.SetText(name);
+        item.SetText(1, node.isDirectory ? "Directory" : "File");
+        item.SetPriority(node.isDirectory);
+        item.SetExpandable(node.isDirectory && !node.children.empty());
 
-        const NumericFormat format{
-            NumericFormatFlags::None, 10
-        };
+        if (node.isDirectory)
+        {
+            item.SetText(2, "-");
+            item.SetText(3, "-");
+        }
+        else
+        {
+            auto entry = reader->itemAt(node.archiveIndex);
 
-        item.SetText(filename);
-        item.SetText(1, entry.isDir() ? "Directory" : "File");
-        item.SetText(2, formatter.ToString(entry.packSize(), format));
-        item.SetText(3, formatter.ToString(entry.size(), format));
-        item.SetExpandable(false);
-        item.SetData(currentItemIndex);
+            NumericFormatter formatter;
+
+            const NumericFormat format{
+                NumericFormatFlags::None, 10
+            };
+
+            if (reader->isSolid())
+            {
+                item.SetText(2, "N/A");
+            }
+            else
+            {
+                item.SetText(2, formatter.ToString(entry.packSize(), format));
+            }
+
+            item.SetText(3, formatter.ToString(entry.size(), format));
+        }
+
+        item.SetData(nodeIndex);
 
         currentItemIndex++;
 
-        return currentItemIndex < reader->itemsCount();
+        return currentItemIndex < children.size();
     }
     catch (const std::exception& e) {
         RETURNERROR(false, "%s", e.what());
@@ -89,7 +131,17 @@ void ArchiveFile::OnOpenItem(
 {
     CHECKRET(reader != nullptr, "");
     CHECKRET(item.GetParent().GetHandle() != InvalidItemHandle, "");
-    const auto index = item.GetData(static_cast<uint64>(-1));
+    const auto nodeIndex = item.GetData(static_cast<uint64>(-1));
+    CHECKRET(nodeIndex < nodes.size(), "");
+
+    const auto& node = nodes[nodeIndex];
+
+    if (node.isDirectory) {
+        return;
+    }
+
+    const auto index = node.archiveIndex;
+
     CHECKRET(index < reader->itemsCount(), "");
 
     try {
@@ -188,6 +240,86 @@ ArchiveFile::GetSmartAssistantContext(
     }
 
     return builder;
+}
+
+void ArchiveFile::BuildTree()
+{
+    nodes.clear();
+
+    // Create the root node.
+    nodes.emplace_back();
+    nodes[0].isDirectory = true;
+
+    std::map<std::pair<uint32, std::string>, uint32> directories;
+
+    for (uint32 i = 0; i < reader->itemsCount(); i++)
+    {
+        auto entry = reader->itemAt(i);
+        std::string path = entry.path();
+
+        // Normalize path separators.
+        std::replace(path.begin(), path.end(), '\\', '/');
+
+        while (!path.empty() && path.back() == '/') {
+            path.pop_back();
+        }
+
+        uint32 parentIndex = 0;
+        size_t start = 0;
+
+        while (start < path.size())
+        {
+            const auto separator = path.find('/', start);
+            const bool last = separator == std::string::npos;
+            const auto name = path.substr(start, last ? std::string::npos : separator - start);
+
+            if (!name.empty())
+            {
+                const bool isDirectory = !last || entry.isDir();
+
+                if (isDirectory)
+                {
+                    auto key = std::make_pair(parentIndex, name);
+                    auto existing = directories.find(key);
+
+                    if (existing != directories.end())
+                    {
+                        parentIndex = existing->second;
+                    }
+                    else
+                    {
+                        const uint32 nodeIndex = static_cast<uint32>(nodes.size());
+                        ArchiveNode node;
+
+                        node.name = name;
+                        node.isDirectory = true;
+                        nodes.push_back(std::move(node));
+                        nodes[parentIndex].children.push_back(nodeIndex);
+                        directories.emplace(key, nodeIndex);
+                        parentIndex = nodeIndex;
+                    }
+                }
+                else
+                {
+                    const uint32 nodeIndex = static_cast<uint32>(nodes.size());
+
+                    ArchiveNode node;
+
+                    node.name = name;
+                    node.isDirectory = false;
+                    node.archiveIndex = i;
+                    nodes.push_back(std::move(node));
+                    nodes[parentIndex].children.push_back(nodeIndex);
+                }
+            }
+
+            if (last) {
+                break;
+            }
+
+            start = separator + 1;
+        }
+    }
 }
 
 }

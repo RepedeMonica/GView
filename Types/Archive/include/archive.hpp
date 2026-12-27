@@ -5,6 +5,8 @@
 #include <memory>
 #include <bit7z/bit7zlibrary.hpp>
 #include <bit7z/bitarchivereader.hpp>
+#include <vector>
+#include <string>
 
 namespace GView::Type::Archive
 {
@@ -16,6 +18,21 @@ namespace GView::Type::Archive
         std::unique_ptr<bit7z::BitArchiveReader> reader;
 
         uint32 currentItemIndex{0};
+
+        static constexpr uint32 InvalidArchiveIndex = static_cast<uint32>(-1);
+
+        struct ArchiveNode
+        {
+            std::string name;
+            bool isDirectory{false};
+            uint32 archiveIndex{InvalidArchiveIndex};
+            std::vector<uint32> children;
+        };
+
+        std::vector<ArchiveNode> nodes;
+        uint32 currentParentIndex{0};
+
+        void BuildTree();
 
     public:
         bool Update();
